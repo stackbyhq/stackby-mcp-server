@@ -925,14 +925,14 @@ export interface CreateAutomationInput {
   actions?: AutomationActionInput[];
 }
 
-/** GET /api/v1/mcp/stacks/:stackId/automations â€” list automations in a stack. */
+/** GET /api/v1/mcp/stacks/:stackId/automations â€" list automations in a stack. */
 export async function getAutomations(stackId: string): Promise<unknown> {
   const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/automations`;
   const out = await request<unknown>(path, { method: "GET" });
   return out.data;
 }
 
-/** POST /api/v1/mcp/stacks/:stackId/automations â€” create automation with trigger and optional actions. */
+/** POST /api/v1/mcp/stacks/:stackId/automations â€" create automation with trigger and optional actions. */
 export async function createAutomation(stackId: string, body: CreateAutomationInput): Promise<unknown> {
   const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/automations`;
   const out = await request<unknown>(path, {
@@ -942,14 +942,14 @@ export async function createAutomation(stackId: string, body: CreateAutomationIn
   return out.data;
 }
 
-/** GET /api/v1/mcp/stacks/:stackId/automations/:automationId â€” get automation details. */
+/** GET /api/v1/mcp/stacks/:stackId/automations/:automationId â€" get automation details. */
 export async function getAutomation(stackId: string, automationId: string): Promise<unknown> {
   const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/automations/${encodeURIComponent(automationId)}`;
   const out = await request<unknown>(path, { method: "GET" });
   return out.data;
 }
 
-/** PATCH /api/v1/mcp/stacks/:stackId/automations/:automationId â€” update automation metadata. */
+/** PATCH /api/v1/mcp/stacks/:stackId/automations/:automationId â€" update automation metadata. */
 export async function updateAutomation(
   stackId: string,
   automationId: string,
@@ -963,14 +963,14 @@ export async function updateAutomation(
   return out.data;
 }
 
-/** DELETE /api/v1/mcp/stacks/:stackId/automations/:automationId â€” delete an automation. */
+/** DELETE /api/v1/mcp/stacks/:stackId/automations/:automationId â€" delete an automation. */
 export async function deleteAutomation(stackId: string, automationId: string): Promise<unknown> {
   const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/automations/${encodeURIComponent(automationId)}`;
   const out = await request<unknown>(path, { method: "DELETE" });
   return out.data;
 }
 
-/** POST /api/v1/mcp/stacks/:stackId/automation-workflows/:action â€” advanced automation workflow actions. */
+/** POST /api/v1/mcp/stacks/:stackId/automation-workflows/:action â€" advanced automation workflow actions. */
 export async function mcpAutomationWorkflowAction(
   stackId: string,
   action: string,
@@ -985,7 +985,7 @@ export async function mcpAutomationWorkflowAction(
   return out.data;
 }
 
-/** POST /api/v1/mcp/stacks/:stackId/automation-triggers/:action â€” advanced trigger actions. */
+/** POST /api/v1/mcp/stacks/:stackId/automation-triggers/:action â€" advanced trigger actions. */
 export async function mcpAutomationTriggerAction(
   stackId: string,
   action: string,
@@ -1000,7 +1000,7 @@ export async function mcpAutomationTriggerAction(
   return out.data;
 }
 
-/** POST /api/v1/mcp/stacks/:stackId/automation-actions/:action â€” advanced action-step actions. */
+/** POST /api/v1/mcp/stacks/:stackId/automation-actions/:action â€" advanced action-step actions. */
 export async function mcpAutomationActionAction(
   stackId: string,
   action: string,
@@ -1011,6 +1011,224 @@ export async function mcpAutomationActionAction(
   const out = await request<unknown>(path, {
     method: "POST",
     body: JSON.stringify(payload),
+  });
+  return out.data;
+}
+
+/** GET /api/v1/mcp/stacks/:stackId/tables/:tableId/columns/:columnId — get a single column. */
+export async function getColumn(
+  stackId: string,
+  tableId: string,
+  columnId: string
+): Promise<TableField> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/tables/${encodeURIComponent(tableId)}/columns/${encodeURIComponent(columnId)}`;
+  const out = await request<TableField>(path, { method: "GET" });
+  return out.data ?? { id: columnId, name: columnId, type: "unknown" };
+}
+
+/** GET /api/v1/mcp/stacks/:stackId/tables/:tableId/rows/:recordId/comments — list comments on a record. */
+export async function getRecordComments(
+  stackId: string,
+  tableId: string,
+  recordId: string
+): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/tables/${encodeURIComponent(tableId)}/rows/${encodeURIComponent(recordId)}/comments`;
+  const out = await request<unknown>(path, { method: "GET" });
+  return out.data;
+}
+
+/** GET /api/v1/mcp/stacks/:stackId/tables/:tableId/views/:viewId — get a single view. */
+export async function getView(
+  stackId: string,
+  tableId: string,
+  viewId: string
+): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/tables/${encodeURIComponent(tableId)}/views/${encodeURIComponent(viewId)}`;
+  const out = await request<unknown>(path, { method: "GET" });
+  return out.data;
+}
+
+// --- Interfaces API ---
+
+/** GET /api/v1/mcp/stacks/:stackId/interfaces — list interfaces in a stack. */
+export async function listInterfaces(stackId: string): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/interfaces`;
+  const out = await request<unknown>(path, { method: "GET" });
+  return out.data;
+}
+
+/** POST /api/v1/mcp/stacks/:stackId/interfaces — create an interface. */
+export async function createInterface(
+  stackId: string,
+  body: Record<string, unknown>
+): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/interfaces`;
+  const out = await request<unknown>(path, {
+    method: "POST",
+    body: JSON.stringify({ ...body, stackId }),
+  });
+  return out.data;
+}
+
+/** POST /api/v1/mcp/stacks/:stackId/interfaces/:interfaceId/layouts — create a layout. */
+export async function createInterfaceLayout(
+  stackId: string,
+  interfaceId: string,
+  body: Record<string, unknown>
+): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/interfaces/${encodeURIComponent(interfaceId)}/layouts`;
+  const out = await request<unknown>(path, {
+    method: "POST",
+    body: JSON.stringify({ ...body, stackId }),
+  });
+  return out.data;
+}
+
+/** GET /api/v1/mcp/stacks/:stackId/interfaces/:interfaceId/pages — list pages. */
+export async function listInterfacePages(
+  stackId: string,
+  interfaceId: string
+): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/interfaces/${encodeURIComponent(interfaceId)}/pages`;
+  const out = await request<unknown>(path, { method: "GET" });
+  return out.data;
+}
+
+/** POST /api/v1/mcp/stacks/:stackId/interfaces/:interfaceId/pages — create a page. */
+export async function createInterfacePage(
+  stackId: string,
+  interfaceId: string,
+  body: Record<string, unknown>
+): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/interfaces/${encodeURIComponent(interfaceId)}/pages`;
+  const out = await request<unknown>(path, {
+    method: "POST",
+    body: JSON.stringify({ ...body, stackId }),
+  });
+  return out.data;
+}
+
+/** GET /api/v1/mcp/stacks/:stackId/interfaces/:interfaceId/pages/:pageId — get a page. */
+export async function getInterfacePage(
+  stackId: string,
+  interfaceId: string,
+  pageId: string
+): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/interfaces/${encodeURIComponent(interfaceId)}/pages/${encodeURIComponent(pageId)}`;
+  const out = await request<unknown>(path, { method: "GET" });
+  return out.data;
+}
+
+/** PATCH /api/v1/mcp/stacks/:stackId/interfaces/:interfaceId/pages/:pageId — update a page. */
+export async function updateInterfacePage(
+  stackId: string,
+  interfaceId: string,
+  pageId: string,
+  body: Record<string, unknown>
+): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/interfaces/${encodeURIComponent(interfaceId)}/pages/${encodeURIComponent(pageId)}`;
+  const out = await request<unknown>(path, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+  return out.data;
+}
+
+/** DELETE /api/v1/mcp/stacks/:stackId/interfaces/:interfaceId/pages/:pageId — delete a page. */
+export async function deleteInterfacePage(
+  stackId: string,
+  interfaceId: string,
+  pageId: string
+): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/interfaces/${encodeURIComponent(interfaceId)}/pages/${encodeURIComponent(pageId)}`;
+  const out = await request<unknown>(path, { method: "DELETE" });
+  return out.data;
+}
+
+/** GET /api/v1/mcp/stacks/:stackId/interfaces/:interfaceId/pages/:pageId/components — list components. */
+export async function listPageComponents(
+  stackId: string,
+  interfaceId: string,
+  pageId: string
+): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/interfaces/${encodeURIComponent(interfaceId)}/pages/${encodeURIComponent(pageId)}/components`;
+  const out = await request<unknown>(path, { method: "GET" });
+  return out.data;
+}
+
+/** POST /api/v1/mcp/stacks/:stackId/interfaces/:interfaceId/pages/:pageId/components — create a component. */
+export async function createPageComponent(
+  stackId: string,
+  interfaceId: string,
+  pageId: string,
+  body: Record<string, unknown>
+): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/interfaces/${encodeURIComponent(interfaceId)}/pages/${encodeURIComponent(pageId)}/components`;
+  const out = await request<unknown>(path, {
+    method: "POST",
+    body: JSON.stringify({ ...body, stackId }),
+  });
+  return out.data;
+}
+
+/** GET /api/v1/mcp/stacks/:stackId/interfaces/:interfaceId/pages/:pageId/components/:componentId — get a component. */
+export async function getPageComponent(
+  stackId: string,
+  interfaceId: string,
+  pageId: string,
+  componentId: string
+): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/interfaces/${encodeURIComponent(interfaceId)}/pages/${encodeURIComponent(pageId)}/components/${encodeURIComponent(componentId)}`;
+  const out = await request<unknown>(path, { method: "GET" });
+  return out.data;
+}
+
+/** PATCH /api/v1/mcp/stacks/:stackId/interfaces/:interfaceId/pages/:pageId/components/:componentId — update a component. */
+export async function updatePageComponent(
+  stackId: string,
+  interfaceId: string,
+  pageId: string,
+  componentId: string,
+  body: Record<string, unknown>
+): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/interfaces/${encodeURIComponent(interfaceId)}/pages/${encodeURIComponent(pageId)}/components/${encodeURIComponent(componentId)}`;
+  const out = await request<unknown>(path, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+  return out.data;
+}
+
+/** DELETE /api/v1/mcp/stacks/:stackId/interfaces/:interfaceId/pages/:pageId/components/:componentId — delete a component. */
+export async function deletePageComponent(
+  stackId: string,
+  interfaceId: string,
+  pageId: string,
+  componentId: string
+): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/interfaces/${encodeURIComponent(interfaceId)}/pages/${encodeURIComponent(pageId)}/components/${encodeURIComponent(componentId)}`;
+  const out = await request<unknown>(path, { method: "DELETE" });
+  return out.data;
+}
+
+// --- Apps API ---
+
+/** GET /api/v1/mcp/stacks/:stackId/apps — list apps in a stack. */
+export async function listApps(stackId: string): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/apps`;
+  const out = await request<unknown>(path, { method: "GET" });
+  return out.data;
+}
+
+/** POST /api/v1/mcp/stacks/:stackId/apps — create an app. */
+export async function createApp(
+  stackId: string,
+  body: Record<string, unknown>
+): Promise<unknown> {
+  const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/apps`;
+  const out = await request<unknown>(path, {
+    method: "POST",
+    body: JSON.stringify({ ...body, stackId }),
   });
   return out.data;
 }

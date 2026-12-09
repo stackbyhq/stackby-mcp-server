@@ -1,0 +1,11 @@
+{
+  "setup": [
+    "[ -f \"$SUPERSET_ROOT_PATH/.env\" ] && cp \"$SUPERSET_ROOT_PATH/.env\" .env || true",
+    "npm install",
+    "npm run build"
+  ],
+  "teardown": [
+    "pkill -f 'node dist/server-http.js' || true"
+  ],
+  "run": ["./.paradev/run.sh"]
+}

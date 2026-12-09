@@ -109,8 +109,9 @@ async function main(): Promise<void> {
       const bearerToken = getBearerTokenFromRequest(req);
       const apiUrl = getApiUrlFromRequest(req);
       if (!apiKey && !bearerToken) {
-        const host = req.headers.host || "mcp.stackby.com";
-        const proto = host.includes("localhost") ? "http" : "https";
+        const rawHost = req.headers.host || "mcp.stackby.com";
+        const proto = rawHost.includes("localhost") ? "http" : "https";
+        const host = proto === "https" ? rawHost.replace(/:443$/, "") : rawHost.replace(/:80$/, "");
         const resourceMetaUrl = `${proto}://${host}${OAUTH_PROTECTED_RESOURCE_PATH}`;
         res.writeHead(401, {
           "Content-Type": "application/json",
@@ -179,8 +180,9 @@ async function main(): Promise<void> {
 
     // Step 2 of Claude OAuth discovery: resource metadata → tells Claude which auth server to use.
     if (path === OAUTH_PROTECTED_RESOURCE_PATH && req.method === "GET") {
-      const host = req.headers.host || "mcp.stackby.com";
-      const proto = host.includes("localhost") ? "http" : "https";
+      const rawHost = req.headers.host || "mcp.stackby.com";
+      const proto = rawHost.includes("localhost") ? "http" : "https";
+      const host = proto === "https" ? rawHost.replace(/:443$/, "") : rawHost.replace(/:80$/, "");
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
         resource: `${proto}://${host}/mcp`,
@@ -202,8 +204,9 @@ async function main(): Promise<void> {
         res.end(data);
       } catch {
         // Fallback inline metadata when Stackby is unreachable
-        const host = req.headers.host || "mcp.stackby.com";
-        const proto = host.includes("localhost") ? "http" : "https";
+        const rawHost = req.headers.host || "mcp.stackby.com";
+        const proto = rawHost.includes("localhost") ? "http" : "https";
+        const host = proto === "https" ? rawHost.replace(/:443$/, "") : rawHost.replace(/:80$/, "");
         const baseUrl = `${proto}://${host}`;
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({

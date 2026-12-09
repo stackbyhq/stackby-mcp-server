@@ -40,6 +40,24 @@ import {
   mcpAutomationActionAction,
   mcpDashboardAction,
   mcpBlockAction,
+  getColumn,
+  getRecordComments,
+  getView,
+  listInterfaces,
+  createInterface,
+  createInterfaceLayout,
+  listInterfacePages,
+  createInterfacePage,
+  getInterfacePage,
+  updateInterfacePage,
+  deleteInterfacePage,
+  listPageComponents,
+  createPageComponent,
+  getPageComponent,
+  updatePageComponent,
+  deletePageComponent,
+  listApps,
+  createApp,
 } from "./stackby-api.js";
 import { applyStackTemplate, type TemplateTableInput } from "./stack-template.js";
 import { getBlockAppSpec, normalizeBlockAppType } from "./block-app-specs.js";
@@ -339,7 +357,7 @@ const AUTOMATION_ACTION_CATALOG = [
 export function createStackbyMcpServer(): McpServer {
   const mcpServer = new McpServer({
     name: "stackby-mcp-server",
-    version: "0.1.0",
+    version: "0.6.0",
   });
 
   // helper to convert snake_case keys from the GPT input into camelCase
@@ -804,7 +822,7 @@ export function createStackbyMcpServer(): McpServer {
         };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        console.log("::: stack create failed :", err)
+        console.error("[MCP create_stack] Failed:", err);
         return {
           content: [
             { type: "text" as const, text: `Failed to create stack: ${message}. Check workspaceId, stack name, and plan limits.` },
@@ -1341,7 +1359,7 @@ export function createStackbyMcpServer(): McpServer {
         };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        console.log("::: record create errro: " ,err)
+        console.error("[MCP create_record] Failed:", err);
         return {
           content: [
             { type: "text" as const, text: `Failed to create record: ${message}. Check stackId, tableId, and field names (use describe_table).` },
@@ -2148,16 +2166,35 @@ export function createStackbyMcpServer(): McpServer {
       inputSchema: {
         stackId: z.string().describe("Stack ID"),
         automationId: z.string().describe("Automation ID"),
-        body: z.record(z.string(), z.unknown()).describe("PATCH payload for the automation"),
+        name: z.string().optional().describe("New automation name"),
+        description: z.string().optional().describe("New automation description"),
+        isTurnedOn: z.boolean().optional().describe("Enable or disable the automation"),
+        tableId: z.string().optional().describe("Primary table ID for the automation"),
+        viewId: z.string().optional().describe("Primary view ID for the automation"),
+        extraFields: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe("Additional PATCH fields not covered by the named params above"),
       },
     },
     withCamel(async (input) => {
       const sId = input.stackId?.trim();
       const automationId = input.automationId?.trim();
-      const body = input.body as Record<string, unknown> | undefined;
-      if (!sId || !automationId || !body) {
+      if (!sId || !automationId) {
         return {
-          content: [{ type: "text" as const, text: "stackId, automationId, and body are required." }],
+          content: [{ type: "text" as const, text: "stackId and automationId are required." }],
+          isError: true,
+        };
+      }
+      const payload: Record<string, unknown> = { ...((input.extraFields as Record<string, unknown>) ?? {}) };
+      if (typeof input.name === "string" && input.name.trim()) payload.name = input.name.trim();
+      if (typeof input.description === "string") payload.description = input.description;
+      if (typeof input.isTurnedOn === "boolean") payload.isTurnedOn = input.isTurnedOn;
+      if (typeof input.tableId === "string" && input.tableId.trim()) payload.tableId = input.tableId.trim();
+      if (typeof input.viewId === "string" && input.viewId.trim()) payload.viewId = input.viewId.trim();
+      if (Object.keys(payload).length === 0) {
+        return {
+          content: [{ type: "text" as const, text: "Provide at least one field to update: name, description, isTurnedOn, tableId, viewId, or extraFields." }],
           isError: true,
         };
       }
@@ -2167,7 +2204,7 @@ export function createStackbyMcpServer(): McpServer {
         };
       }
       try {
-        const data = await updateAutomation(sId, automationId, body);
+        const data = await updateAutomation(sId, automationId, payload);
         const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
         return { content: [{ type: "text" as const, text }] };
       } catch (err) {
@@ -2543,6 +2580,643 @@ export function createStackbyMcpServer(): McpServer {
           content: [{ type: "text" as const, text: `block_action failed: ${message}` }],
           isError: true,
         };
+      }
+    })
+  );
+
+  // --- Quick-win GET tools ---
+
+  mcpServer.registerTool(
+    "get_field",
+    {
+      description: "Get full details for a single field (column) by ID, including typeOptions (formula text, link target, option list, etc.).",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+        tableId: z.string().describe("Table ID (from list_tables)"),
+        columnId: z.string().describe("Column ID (from describe_table)"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      const tId = input.tableId?.trim();
+      const cId = input.columnId?.trim();
+      if (!sId || !tId || !cId) {
+        return {
+          content: [{ type: "text" as const, text: "stackId, tableId, and columnId are required." }],
+          isError: true,
+        };
+      }
+      if (!hasAuthCredential()) {
+        return {
+          content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }],
+        };
+      }
+      try {
+        const col = await getColumn(sId, tId, cId);
+        return { content: [{ type: "text" as const, text: JSON.stringify(col, null, 2) }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return {
+          content: [{ type: "text" as const, text: `Failed to get field: ${message}` }],
+          isError: true,
+        };
+      }
+    })
+  );
+
+  mcpServer.registerTool(
+    "list_record_comments",
+    {
+      description: "List all comments on a record (row).",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+        tableId: z.string().describe("Table ID (from list_tables)"),
+        recordId: z.string().describe("Record (row) ID"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      const tId = input.tableId?.trim();
+      const rId = input.recordId?.trim();
+      if (!sId || !tId || !rId) {
+        return {
+          content: [{ type: "text" as const, text: "stackId, tableId, and recordId are required." }],
+          isError: true,
+        };
+      }
+      if (!hasAuthCredential()) {
+        return {
+          content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }],
+        };
+      }
+      try {
+        const data = await getRecordComments(sId, tId, rId);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return {
+          content: [{ type: "text" as const, text: `Failed to list record comments: ${message}` }],
+          isError: true,
+        };
+      }
+    })
+  );
+
+  mcpServer.registerTool(
+    "get_view",
+    {
+      description: "Get full details for a single view by ID, including its filters, sorts, groupings, and column visibility settings.",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+        tableId: z.string().describe("Table ID (from list_tables)"),
+        viewId: z.string().describe("View ID (from list_views)"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      const tId = input.tableId?.trim();
+      const vId = input.viewId?.trim();
+      if (!sId || !tId || !vId) {
+        return {
+          content: [{ type: "text" as const, text: "stackId, tableId, and viewId are required." }],
+          isError: true,
+        };
+      }
+      if (!hasAuthCredential()) {
+        return {
+          content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }],
+        };
+      }
+      try {
+        const data = await getView(sId, tId, vId);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return {
+          content: [{ type: "text" as const, text: `Failed to get view: ${message}` }],
+          isError: true,
+        };
+      }
+    })
+  );
+
+  // --- Interface tools ---
+
+  mcpServer.registerTool(
+    "list_interfaces",
+    {
+      description: "List all interfaces in a stack. Interfaces are custom app-like UIs built on top of a stack.",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      if (!sId) {
+        return { content: [{ type: "text" as const, text: "stackId is required." }], isError: true };
+      }
+      if (!hasAuthCredential()) {
+        return { content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }] };
+      }
+      try {
+        const data = await listInterfaces(sId);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: "text" as const, text: `Failed to list interfaces: ${message}` }], isError: true };
+      }
+    })
+  );
+
+  mcpServer.registerTool(
+    "create_interface",
+    {
+      description: "Create a new interface in a stack. An interface is a custom app-like UI layer built on top of one or more tables.",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+        name: z.string().describe("Interface name"),
+        description: z.string().optional().describe("Interface description"),
+        extraFields: z.record(z.string(), z.unknown()).optional().describe("Additional fields for the interface creation payload"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      const name = input.name?.trim();
+      if (!sId || !name) {
+        return { content: [{ type: "text" as const, text: "stackId and name are required." }], isError: true };
+      }
+      if (!hasAuthCredential()) {
+        return { content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }] };
+      }
+      try {
+        const body: Record<string, unknown> = { name, ...((input.extraFields as Record<string, unknown>) ?? {}) };
+        if (typeof input.description === "string") body.description = input.description;
+        const data = await createInterface(sId, body);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: "text" as const, text: `Failed to create interface: ${message}` }], isError: true };
+      }
+    })
+  );
+
+  mcpServer.registerTool(
+    "create_interface_layout",
+    {
+      description: "Create a layout within an interface. A layout defines the visual structure for displaying data.",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+        interfaceId: z.string().describe("Interface ID (from list_interfaces or create_interface)"),
+        name: z.string().optional().describe("Layout name"),
+        type: z.string().optional().describe("Layout type (e.g. grid, kanban, gallery)"),
+        tableId: z.string().optional().describe("Table ID this layout is based on"),
+        extraFields: z.record(z.string(), z.unknown()).optional().describe("Additional fields for the layout creation payload"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      const iId = input.interfaceId?.trim();
+      if (!sId || !iId) {
+        return { content: [{ type: "text" as const, text: "stackId and interfaceId are required." }], isError: true };
+      }
+      if (!hasAuthCredential()) {
+        return { content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }] };
+      }
+      try {
+        const body: Record<string, unknown> = { ...((input.extraFields as Record<string, unknown>) ?? {}) };
+        if (input.name?.trim()) body.name = input.name.trim();
+        if (input.type?.trim()) body.type = input.type.trim();
+        if (input.tableId?.trim()) body.tableId = input.tableId.trim();
+        const data = await createInterfaceLayout(sId, iId, body);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: "text" as const, text: `Failed to create interface layout: ${message}` }], isError: true };
+      }
+    })
+  );
+
+  mcpServer.registerTool(
+    "list_interface_pages",
+    {
+      description: "List all pages within an interface.",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+        interfaceId: z.string().describe("Interface ID (from list_interfaces)"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      const iId = input.interfaceId?.trim();
+      if (!sId || !iId) {
+        return { content: [{ type: "text" as const, text: "stackId and interfaceId are required." }], isError: true };
+      }
+      if (!hasAuthCredential()) {
+        return { content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }] };
+      }
+      try {
+        const data = await listInterfacePages(sId, iId);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: "text" as const, text: `Failed to list interface pages: ${message}` }], isError: true };
+      }
+    })
+  );
+
+  mcpServer.registerTool(
+    "create_interface_page",
+    {
+      description: "Create a page within an interface. Pages are sections of an interface that display data or forms.",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+        interfaceId: z.string().describe("Interface ID (from list_interfaces or create_interface)"),
+        name: z.string().describe("Page name"),
+        type: z.string().optional().describe("Page type (e.g. record, form, gallery)"),
+        tableId: z.string().optional().describe("Table ID this page is based on"),
+        extraFields: z.record(z.string(), z.unknown()).optional().describe("Additional fields for the page creation payload"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      const iId = input.interfaceId?.trim();
+      const name = input.name?.trim();
+      if (!sId || !iId || !name) {
+        return { content: [{ type: "text" as const, text: "stackId, interfaceId, and name are required." }], isError: true };
+      }
+      if (!hasAuthCredential()) {
+        return { content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }] };
+      }
+      try {
+        const body: Record<string, unknown> = { name, ...((input.extraFields as Record<string, unknown>) ?? {}) };
+        if (input.type?.trim()) body.type = input.type.trim();
+        if (input.tableId?.trim()) body.tableId = input.tableId.trim();
+        const data = await createInterfacePage(sId, iId, body);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: "text" as const, text: `Failed to create interface page: ${message}` }], isError: true };
+      }
+    })
+  );
+
+  mcpServer.registerTool(
+    "get_interface_page",
+    {
+      description: "Get full details for a specific interface page.",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+        interfaceId: z.string().describe("Interface ID"),
+        pageId: z.string().describe("Page ID (from list_interface_pages)"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      const iId = input.interfaceId?.trim();
+      const pId = input.pageId?.trim();
+      if (!sId || !iId || !pId) {
+        return { content: [{ type: "text" as const, text: "stackId, interfaceId, and pageId are required." }], isError: true };
+      }
+      if (!hasAuthCredential()) {
+        return { content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }] };
+      }
+      try {
+        const data = await getInterfacePage(sId, iId, pId);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: "text" as const, text: `Failed to get interface page: ${message}` }], isError: true };
+      }
+    })
+  );
+
+  mcpServer.registerTool(
+    "update_interface_page",
+    {
+      description: "Update a page within an interface (rename, change type, update settings).",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+        interfaceId: z.string().describe("Interface ID"),
+        pageId: z.string().describe("Page ID"),
+        name: z.string().optional().describe("New page name"),
+        type: z.string().optional().describe("New page type"),
+        tableId: z.string().optional().describe("New table ID for this page"),
+        extraFields: z.record(z.string(), z.unknown()).optional().describe("Additional PATCH fields"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      const iId = input.interfaceId?.trim();
+      const pId = input.pageId?.trim();
+      if (!sId || !iId || !pId) {
+        return { content: [{ type: "text" as const, text: "stackId, interfaceId, and pageId are required." }], isError: true };
+      }
+      const payload: Record<string, unknown> = { ...((input.extraFields as Record<string, unknown>) ?? {}) };
+      if (input.name?.trim()) payload.name = input.name.trim();
+      if (input.type?.trim()) payload.type = input.type.trim();
+      if (input.tableId?.trim()) payload.tableId = input.tableId.trim();
+      if (Object.keys(payload).length === 0) {
+        return { content: [{ type: "text" as const, text: "Provide at least one field to update: name, type, tableId, or extraFields." }], isError: true };
+      }
+      if (!hasAuthCredential()) {
+        return { content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }] };
+      }
+      try {
+        const data = await updateInterfacePage(sId, iId, pId, payload);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: "text" as const, text: `Failed to update interface page: ${message}` }], isError: true };
+      }
+    })
+  );
+
+  mcpServer.registerTool(
+    "delete_interface_page",
+    {
+      description: "Delete a page from an interface.",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+        interfaceId: z.string().describe("Interface ID"),
+        pageId: z.string().describe("Page ID to delete"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      const iId = input.interfaceId?.trim();
+      const pId = input.pageId?.trim();
+      if (!sId || !iId || !pId) {
+        return { content: [{ type: "text" as const, text: "stackId, interfaceId, and pageId are required." }], isError: true };
+      }
+      if (!hasAuthCredential()) {
+        return { content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }] };
+      }
+      try {
+        const data = await deleteInterfacePage(sId, iId, pId);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text: `Page deleted.\n${text}` }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: "text" as const, text: `Failed to delete interface page: ${message}` }], isError: true };
+      }
+    })
+  );
+
+  mcpServer.registerTool(
+    "list_page_components",
+    {
+      description: "List all components on an interface page. Components are UI elements like tables, charts, forms, or text blocks.",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+        interfaceId: z.string().describe("Interface ID"),
+        pageId: z.string().describe("Page ID (from list_interface_pages)"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      const iId = input.interfaceId?.trim();
+      const pId = input.pageId?.trim();
+      if (!sId || !iId || !pId) {
+        return { content: [{ type: "text" as const, text: "stackId, interfaceId, and pageId are required." }], isError: true };
+      }
+      if (!hasAuthCredential()) {
+        return { content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }] };
+      }
+      try {
+        const data = await listPageComponents(sId, iId, pId);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: "text" as const, text: `Failed to list page components: ${message}` }], isError: true };
+      }
+    })
+  );
+
+  mcpServer.registerTool(
+    "create_page_component",
+    {
+      description: "Create a component on an interface page. Components are UI elements like tables, charts, forms, or text blocks.",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+        interfaceId: z.string().describe("Interface ID"),
+        pageId: z.string().describe("Page ID"),
+        type: z.string().describe("Component type (e.g. table, chart, form, text, gallery, kanban)"),
+        name: z.string().optional().describe("Component name"),
+        tableId: z.string().optional().describe("Table ID this component is bound to"),
+        viewId: z.string().optional().describe("View ID this component uses"),
+        config: z.record(z.string(), z.unknown()).optional().describe("Component configuration object"),
+        extraFields: z.record(z.string(), z.unknown()).optional().describe("Additional fields for the component creation payload"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      const iId = input.interfaceId?.trim();
+      const pId = input.pageId?.trim();
+      const type = input.type?.trim();
+      if (!sId || !iId || !pId || !type) {
+        return { content: [{ type: "text" as const, text: "stackId, interfaceId, pageId, and type are required." }], isError: true };
+      }
+      if (!hasAuthCredential()) {
+        return { content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }] };
+      }
+      try {
+        const body: Record<string, unknown> = { type, ...((input.extraFields as Record<string, unknown>) ?? {}) };
+        if (input.name?.trim()) body.name = input.name.trim();
+        if (input.tableId?.trim()) body.tableId = input.tableId.trim();
+        if (input.viewId?.trim()) body.viewId = input.viewId.trim();
+        if (input.config && typeof input.config === "object") body.config = input.config;
+        const data = await createPageComponent(sId, iId, pId, body);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: "text" as const, text: `Failed to create page component: ${message}` }], isError: true };
+      }
+    })
+  );
+
+  mcpServer.registerTool(
+    "get_page_component",
+    {
+      description: "Get full details for a specific component on an interface page.",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+        interfaceId: z.string().describe("Interface ID"),
+        pageId: z.string().describe("Page ID"),
+        componentId: z.string().describe("Component ID (from list_page_components)"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      const iId = input.interfaceId?.trim();
+      const pId = input.pageId?.trim();
+      const cId = input.componentId?.trim();
+      if (!sId || !iId || !pId || !cId) {
+        return { content: [{ type: "text" as const, text: "stackId, interfaceId, pageId, and componentId are required." }], isError: true };
+      }
+      if (!hasAuthCredential()) {
+        return { content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }] };
+      }
+      try {
+        const data = await getPageComponent(sId, iId, pId, cId);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: "text" as const, text: `Failed to get page component: ${message}` }], isError: true };
+      }
+    })
+  );
+
+  mcpServer.registerTool(
+    "update_page_component",
+    {
+      description: "Update a component on an interface page.",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+        interfaceId: z.string().describe("Interface ID"),
+        pageId: z.string().describe("Page ID"),
+        componentId: z.string().describe("Component ID"),
+        name: z.string().optional().describe("New component name"),
+        type: z.string().optional().describe("New component type"),
+        tableId: z.string().optional().describe("New table ID"),
+        viewId: z.string().optional().describe("New view ID"),
+        config: z.record(z.string(), z.unknown()).optional().describe("Updated component configuration"),
+        extraFields: z.record(z.string(), z.unknown()).optional().describe("Additional PATCH fields"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      const iId = input.interfaceId?.trim();
+      const pId = input.pageId?.trim();
+      const cId = input.componentId?.trim();
+      if (!sId || !iId || !pId || !cId) {
+        return { content: [{ type: "text" as const, text: "stackId, interfaceId, pageId, and componentId are required." }], isError: true };
+      }
+      const payload: Record<string, unknown> = { ...((input.extraFields as Record<string, unknown>) ?? {}) };
+      if (input.name?.trim()) payload.name = input.name.trim();
+      if (input.type?.trim()) payload.type = input.type.trim();
+      if (input.tableId?.trim()) payload.tableId = input.tableId.trim();
+      if (input.viewId?.trim()) payload.viewId = input.viewId.trim();
+      if (input.config && typeof input.config === "object") payload.config = input.config;
+      if (Object.keys(payload).length === 0) {
+        return { content: [{ type: "text" as const, text: "Provide at least one field to update." }], isError: true };
+      }
+      if (!hasAuthCredential()) {
+        return { content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }] };
+      }
+      try {
+        const data = await updatePageComponent(sId, iId, pId, cId, payload);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: "text" as const, text: `Failed to update page component: ${message}` }], isError: true };
+      }
+    })
+  );
+
+  mcpServer.registerTool(
+    "delete_page_component",
+    {
+      description: "Delete a component from an interface page.",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+        interfaceId: z.string().describe("Interface ID"),
+        pageId: z.string().describe("Page ID"),
+        componentId: z.string().describe("Component ID to delete"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      const iId = input.interfaceId?.trim();
+      const pId = input.pageId?.trim();
+      const cId = input.componentId?.trim();
+      if (!sId || !iId || !pId || !cId) {
+        return { content: [{ type: "text" as const, text: "stackId, interfaceId, pageId, and componentId are required." }], isError: true };
+      }
+      if (!hasAuthCredential()) {
+        return { content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }] };
+      }
+      try {
+        const data = await deletePageComponent(sId, iId, pId, cId);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text: `Component deleted.\n${text}` }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: "text" as const, text: `Failed to delete page component: ${message}` }], isError: true };
+      }
+    })
+  );
+
+  // --- App tools ---
+
+  mcpServer.registerTool(
+    "list_apps",
+    {
+      description: "List all apps in a stack.",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      if (!sId) {
+        return { content: [{ type: "text" as const, text: "stackId is required." }], isError: true };
+      }
+      if (!hasAuthCredential()) {
+        return { content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }] };
+      }
+      try {
+        const data = await listApps(sId);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: "text" as const, text: `Failed to list apps: ${message}` }], isError: true };
+      }
+    })
+  );
+
+  mcpServer.registerTool(
+    "create_app",
+    {
+      description: "Create a new app in a stack. Apps are interface containers that can hold multiple interfaces and pages.",
+      inputSchema: {
+        stackId: z.string().describe("Stack ID (from list_stacks)"),
+        name: z.string().describe("App name"),
+        description: z.string().optional().describe("App description"),
+        extraFields: z.record(z.string(), z.unknown()).optional().describe("Additional fields for the app creation payload"),
+      },
+    },
+    withCamel(async (input) => {
+      const sId = input.stackId?.trim();
+      const name = input.name?.trim();
+      if (!sId || !name) {
+        return { content: [{ type: "text" as const, text: "stackId and name are required." }], isError: true };
+      }
+      if (!hasAuthCredential()) {
+        return { content: [{ type: "text" as const, text: "No auth credential found. Set STACKBY_API_KEY or STACKBY_BEARER_TOKEN in MCP config, or send Authorization: Bearer <token> in hosted mode." }] };
+      }
+      try {
+        const body: Record<string, unknown> = { name, ...((input.extraFields as Record<string, unknown>) ?? {}) };
+        if (typeof input.description === "string") body.description = input.description;
+        const data = await createApp(sId, body);
+        const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+        return { content: [{ type: "text" as const, text }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: "text" as const, text: `Failed to create app: ${message}` }], isError: true };
       }
     })
   );
