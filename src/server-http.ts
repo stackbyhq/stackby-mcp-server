@@ -1,7 +1,14 @@
 ﻿/**
- * Stackby MCP Server — HTTP entry point for hosted mode (e.g. ChatGPT, ALB).
+ * Stackby MCP Server — HTTP entry point for hosted mode (e.g. ChatGPT, ALB, Claude.ai connector).
  * Per-request auth via X-Stackby-API-Key or Authorization: Bearer <token>.
  * GET /health for ALB health checks; POST /mcp and GET /mcp for MCP.
+ *
+ * OAuth discovery (Claude.ai connector flow):
+ *   1. Claude calls POST /mcp → 401 with WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource"
+ *   2. Claude fetches /.well-known/oauth-protected-resource → { authorization_servers: ["https://stackby.com/api"] }
+ *   3. Claude fetches https://stackby.com/api/.well-known/oauth-authorization-server
+ *   4. Claude completes OAuth flow with Stackby, gets JWT
+ *   5. Claude calls POST /mcp with Authorization: Bearer <jwt>
  */
 import * as http from "node:http";
 import { createStackbyMcpServer } from "./mcp-server.js";
@@ -10,11 +17,13 @@ import { runWithRequestContext } from "./request-context.js";
 import { handleDocsRequest } from "./docs-portal.js";
 
 const PORT = Number(process.env.PORT) || 3001;
+const STACKBY_AUTH_SERVER = "https://stackby.com/api";
 const MCP_PATH = "/mcp";
 const HEALTH_PATH = "/health";
 const DOCS_PATH = "/docs";
 const OAUTH_AUTHORIZE_PATH = "/oauth/authorize";
 const OAUTH_TOKEN_PATH = "/oauth/token";
+const OAUTH_PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resource";
 const OAUTH_WELL_KNOWN_PATH = "/.well-known/oauth-authorization-server";
 const OAUTH_MCP_WELL_KNOWN_PATH = "/mcp/.well-known/oauth-authorization-server";
 
@@ -100,8 +109,17 @@ async function main(): Promise<void> {
       const bearerToken = getBearerTokenFromRequest(req);
       const apiUrl = getApiUrlFromRequest(req);
       if (!apiKey && !bearerToken) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Missing auth credential. Send X-Stackby-API-Key or Authorization: Bearer <token>." }));
+        const host = req.headers.host || "mcp.stackby.com";
+        const proto = host.includes("localhost") ? "http" : "https";
+        const resourceMetaUrl = `${proto}://${host}${OAUTH_PROTECTED_RESOURCE_PATH}`;
+        res.writeHead(401, {
+          "Content-Type": "application/json",
+          "WWW-Authenticate": `Bearer resource_metadata="${resourceMetaUrl}"`,
+        });
+        res.end(JSON.stringify({
+          error: "unauthorized",
+          error_description: "Send X-Stackby-API-Key or Authorization: Bearer <token>. Get a PAT at stackby.com → Settings → Developer API.",
+        }));
         return;
       }
       try {
@@ -159,25 +177,47 @@ async function main(): Promise<void> {
       return;
     }
 
-    if ((path === OAUTH_WELL_KNOWN_PATH || path === OAUTH_MCP_WELL_KNOWN_PATH) && req.method === "GET") {
+    // Step 2 of Claude OAuth discovery: resource metadata → tells Claude which auth server to use.
+    if (path === OAUTH_PROTECTED_RESOURCE_PATH && req.method === "GET") {
       const host = req.headers.host || "mcp.stackby.com";
-      const protocol = host.includes("localhost") ? "http" : "https";
-      const baseUrl = `${protocol}://${host}`;
-
-      const config = {
-        issuer: baseUrl,
-        authorization_endpoint: `${baseUrl}/oauth/authorize`,
-        token_endpoint: `${baseUrl}/oauth/token`,
-        jwks_uri: `https://stackby.com/api/.well-known/jwks.json`, // Delegate to main site
-        response_types_supported: ["code"],
-        grant_types_supported: ["authorization_code"], // Stackby reference only supports this
-        token_endpoint_auth_methods_supported: ["client_secret_post", "client_secret_basic", "none"],
-        code_challenge_methods_supported: ["S256"], // Stackby reference only supports S256
-        scopes_supported: ["schema:read", "data:read", "data:write"],
-      };
-
+      const proto = host.includes("localhost") ? "http" : "https";
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(config));
+      res.end(JSON.stringify({
+        resource: `${proto}://${host}/mcp`,
+        authorization_servers: [STACKBY_AUTH_SERVER],
+        scopes_supported: ["schema:read", "schema:write", "data:read", "data:write",
+          "schema.stacks:read", "schema.stacks:write", "data.records:read", "data.records:write"],
+        bearer_methods_supported: ["header"],
+      }));
+      return;
+    }
+
+    // Step 3 of Claude OAuth discovery: proxy to Stackby's real auth server metadata so Claude
+    // gets the correct issuer, endpoints, and PKCE config (not the MCP server's URL).
+    if ((path === OAUTH_WELL_KNOWN_PATH || path === OAUTH_MCP_WELL_KNOWN_PATH) && req.method === "GET") {
+      try {
+        const proxyRes = await fetch(`${STACKBY_AUTH_SERVER}/.well-known/oauth-authorization-server`);
+        const data = await proxyRes.text();
+        res.writeHead(proxyRes.status, { "Content-Type": "application/json" });
+        res.end(data);
+      } catch {
+        // Fallback inline metadata when Stackby is unreachable
+        const host = req.headers.host || "mcp.stackby.com";
+        const proto = host.includes("localhost") ? "http" : "https";
+        const baseUrl = `${proto}://${host}`;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          issuer: STACKBY_AUTH_SERVER,
+          authorization_endpoint: `${baseUrl}/oauth/authorize`,
+          token_endpoint: `${baseUrl}/oauth/token`,
+          jwks_uri: `${STACKBY_AUTH_SERVER}/.well-known/jwks.json`,
+          response_types_supported: ["code"],
+          grant_types_supported: ["authorization_code", "refresh_token"],
+          token_endpoint_auth_methods_supported: ["client_secret_post", "client_secret_basic", "none"],
+          code_challenge_methods_supported: ["S256"],
+          scopes_supported: ["schema:read", "schema:write", "data:read", "data:write"],
+        }));
+      }
       return;
     }
 
