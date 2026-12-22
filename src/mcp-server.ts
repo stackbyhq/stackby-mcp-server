@@ -668,15 +668,22 @@ export function createStackbyMcpServer(): McpServer {
       try {
         let stacks;
         if (wsId) {
-          const { list, workspaceName } = await getStacks(wsId);
-          stacks = list.map((s: any) => ({ ...s, workspaceName }));
+          let resolvedWsName: string | undefined;
+          try {
+            const workspaces = await getWorkspaces();
+            resolvedWsName = workspaces.find((w) => w.id === wsId)?.name;
+          } catch {
+            // Fall back to workspaceId if workspace list cannot be fetched
+          }
+          const { list, workspaceName } = await getStacks(wsId, resolvedWsName);
+          stacks = list.map((s: any) => ({ ...s, workspaceName: workspaceName || s.workspaceName || s.workspaceId }));
         } else {
           stacks = await getAllStacks();
         }
 
         const lines = stacks.length === 0
           ? ["No stacks found."]
-          : stacks.map((s: any) => `- ${s.stackName} (id: ${s.stackId}, workspace: ${s.workspaceName ?? s.workspaceId})`);
+          : stacks.map((s: any) => `- ${s.stackName} (id: ${s.stackId}, workspace: ${s.workspaceName || s.workspaceId})`);
 
         // If there are too many stacks, truncate the output to prevent killing the context window if no workspace is provided.
         if (!wsId && stacks.length > 200) {
@@ -1148,7 +1155,7 @@ export function createStackbyMcpServer(): McpServer {
       }
       try {
         const records = await getRowList(sId, tId, {
-          maxRecords: maxRecords ?? 100,
+          maxRecords,
           offset,
           rowIds,
           pageSize,
@@ -1708,7 +1715,7 @@ export function createStackbyMcpServer(): McpServer {
         const result = await createColumn(sId, tId, colName, type, {
           viewId: viewIdToUse,
           options: parsedOptions && parsedOptions.length > 0 ? parsedOptions : undefined,
-          linkToTableId: isLinkType ? linkToTableId?.trim() : undefined,
+          linkToTableId: (isLinkType || isLookupFamilyType) ? linkToTableId?.trim() : undefined,
           linkToTableViewId: isLinkType ? linkToViewId : undefined,
           linkColumnId: isLookupFamilyType ? linkColumnId?.trim() : undefined,
           linkedColumnId: isLookupFamilyType ? linkedColumnId?.trim() : undefined,

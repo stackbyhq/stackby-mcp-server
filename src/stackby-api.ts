@@ -324,7 +324,9 @@ export async function getRowList(
   params.set("maxrecord", String(maxRecords));
   params.set("offset", String(offset));
   if (opts.rowIds && opts.rowIds.length > 0) {
-    params.set("rowIds", opts.rowIds.join(","));
+    for (const id of opts.rowIds) {
+      params.append("rowIds", id);
+    }
   }
   if (opts.view != null && opts.view !== "") params.set("view", opts.view);
   if (opts.viewId != null && opts.viewId !== "") params.set("view", opts.viewId);
@@ -335,7 +337,34 @@ export async function getRowList(
   if (opts.conjuction != null && opts.conjuction !== "") params.set("conjuction", opts.conjuction);
   const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/tables/${encodeURIComponent(tableId)}/rows?${params.toString()}`;
   const out = await request<TableRecord[]>(path, { method: "GET" });
-  return Array.isArray(out.data) ? out.data : [];
+  const rows = Array.isArray(out.data) ? out.data : [];
+
+  if (opts.rowIds && opts.rowIds.length > 0) {
+    const wanted = new Set(opts.rowIds.map((id) => id.trim()).filter(Boolean));
+    const directMatches = rows.filter((r) => wanted.has(r.id));
+    if (directMatches.length === wanted.size || rows.length < maxRecords) {
+      return directMatches;
+    }
+    // Backend may ignore rowIds and return the first page; scan subsequent pages up to a safe cap.
+    const found = new Map<string, TableRecord>();
+    for (const r of directMatches) found.set(r.id, r);
+    const maxScanPages = 20;
+    for (let page = 1; page < maxScanPages && found.size < wanted.size; page++) {
+      const scanParams = new URLSearchParams(params);
+      scanParams.set("maxrecord", "100");
+      scanParams.set("offset", String(offset + page * 100));
+      const scanPath = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/tables/${encodeURIComponent(tableId)}/rows?${scanParams.toString()}`;
+      const scanOut = await request<TableRecord[]>(scanPath, { method: "GET" });
+      const batch = Array.isArray(scanOut.data) ? scanOut.data : [];
+      for (const r of batch) {
+        if (wanted.has(r.id)) found.set(r.id, r);
+      }
+      if (batch.length < 100) break;
+    }
+    return opts.rowIds.map((id) => found.get(id)).filter((r): r is TableRecord => Boolean(r));
+  }
+
+  return rows;
 }
 
 /** GET /api/v1/mcp/stacks/:stackId/tables/:tableId/rows/:recordId — get one record (MCP API). */
@@ -347,8 +376,15 @@ export async function getRecord(
   const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/tables/${encodeURIComponent(tableId)}/rows/${encodeURIComponent(recordId)}`;
   const out = await request<TableRecord | TableRecord[]>(path, { method: "GET" });
   const data = out.data;
-  if (Array.isArray(data)) return data.length > 0 ? data[0] : null;
-  return data && typeof data === "object" ? (data as TableRecord) : null;
+  if (Array.isArray(data)) {
+    const exact = data.find((r) => r && typeof r === "object" && r.id === recordId);
+    if (exact) return exact;
+  } else if (data && typeof data === "object" && (data as TableRecord).id === recordId) {
+    return data as TableRecord;
+  }
+  // Backend /rows/:recordId can return the table's first row when :recordId is ignored; verify via rowIds scan.
+  const matched = await getRowList(stackId, tableId, { rowIds: [recordId], maxRecords: 100 });
+  return matched[0] ?? null;
 }
 
 export interface SearchRecordsResult {
@@ -1034,10 +1070,9 @@ export async function mcpAutomationActionAction(
   body: Record<string, unknown> = {}
 ): Promise<unknown> {
   const path = `${MCP_API}/stacks/${encodeURIComponent(stackId)}/automation-actions/${encodeURIComponent(action)}`;
-  const payload = { ...body, stackId: (body.stackId as string | undefined) ?? stackId };
   const out = await request<unknown>(path, {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: JSON.stringify(body),
   });
   return out.data;
 }
