@@ -24,8 +24,10 @@ const DOCS_PATH = "/docs";
 const OAUTH_AUTHORIZE_PATH = "/oauth/authorize";
 const OAUTH_TOKEN_PATH = "/oauth/token";
 const OAUTH_PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resource";
+const OAUTH_MCP_PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resource/mcp";
 const OAUTH_WELL_KNOWN_PATH = "/.well-known/oauth-authorization-server";
 const OAUTH_MCP_WELL_KNOWN_PATH = "/mcp/.well-known/oauth-authorization-server";
+const OAUTH_WELL_KNOWN_MCP_PATH = "/.well-known/oauth-authorization-server/mcp";
 
 /** Normalize path for comparison (lowercase, no trailing slash). */
 function normalizePath(raw: string): string {
@@ -41,8 +43,32 @@ function getApiKeyFromRequest(req: http.IncomingMessage): string | undefined {
 
 function getBearerTokenFromRequest(req: http.IncomingMessage): string | undefined {
   const auth = req.headers.authorization;
-  if (typeof auth === "string" && auth.startsWith("Bearer ")) return auth.slice(7).trim();
-  return undefined;
+  if (typeof auth !== "string") return undefined;
+  const match = /^Bearer\s+(.+)$/i.exec(auth.trim());
+  return match?.[1]?.trim() || undefined;
+}
+
+function getRequestOrigin(req: http.IncomingMessage): { host: string; proto: string } {
+  const host = (typeof req.headers["x-forwarded-host"] === "string" && req.headers["x-forwarded-host"].split(",")[0].trim())
+    || req.headers.host
+    || "mcp.stackby.com";
+  const forwardedProto = typeof req.headers["x-forwarded-proto"] === "string"
+    ? req.headers["x-forwarded-proto"].split(",")[0].trim().toLowerCase()
+    : "";
+  const proto = forwardedProto === "http" || forwardedProto === "https"
+    ? forwardedProto
+    : host.includes("localhost") ? "http" : "https";
+  return { host, proto };
+}
+
+function applyCorsHeaders(res: http.ServerResponse): void {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    "Content-Type, Authorization, X-Stackby-API-Key, X-Stackby-API-URL, Mcp-Session-Id, MCP-Protocol-Version"
+  );
+  res.setHeader("Access-Control-Expose-Headers", "WWW-Authenticate, Mcp-Session-Id");
 }
 
 function getApiUrlFromRequest(req: http.IncomingMessage): string | undefined {
@@ -92,6 +118,13 @@ async function main(): Promise<void> {
   const server = http.createServer(async (req, res) => {
     const url = req.url ?? "";
     const path = normalizePath(url);
+    applyCorsHeaders(res);
+
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
 
     if (path === HEALTH_PATH && req.method === "GET") {
       res.writeHead(200, { "Content-Type": "text/plain" });
@@ -104,13 +137,12 @@ async function main(): Promise<void> {
       return;
     }
 
-    if (path === MCP_PATH && (req.method === "POST" || req.method === "GET")) {
+    if (path === MCP_PATH && (req.method === "POST" || req.method === "GET" || req.method === "DELETE")) {
       const apiKey = getApiKeyFromRequest(req);
       const bearerToken = getBearerTokenFromRequest(req);
       const apiUrl = getApiUrlFromRequest(req);
       if (!apiKey && !bearerToken) {
-        const host = req.headers.host || "mcp.stackby.com";
-        const proto = host.includes("localhost") ? "http" : "https";
+        const { host, proto } = getRequestOrigin(req);
         const resourceMetaUrl = `${proto}://${host}${OAUTH_PROTECTED_RESOURCE_PATH}`;
         res.writeHead(401, {
           "Content-Type": "application/json",
@@ -178,9 +210,8 @@ async function main(): Promise<void> {
     }
 
     // Step 2 of Claude OAuth discovery: resource metadata → tells Claude which auth server to use.
-    if (path === OAUTH_PROTECTED_RESOURCE_PATH && req.method === "GET") {
-      const host = req.headers.host || "mcp.stackby.com";
-      const proto = host.includes("localhost") ? "http" : "https";
+    if ((path === OAUTH_PROTECTED_RESOURCE_PATH || path === OAUTH_MCP_PROTECTED_RESOURCE_PATH) && req.method === "GET") {
+      const { host, proto } = getRequestOrigin(req);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
         resource: `${proto}://${host}/mcp`,
@@ -194,7 +225,10 @@ async function main(): Promise<void> {
 
     // Step 3 of Claude OAuth discovery: proxy to Stackby's real auth server metadata so Claude
     // gets the correct issuer, endpoints, and PKCE config (not the MCP server's URL).
-    if ((path === OAUTH_WELL_KNOWN_PATH || path === OAUTH_MCP_WELL_KNOWN_PATH) && req.method === "GET") {
+    if (
+      (path === OAUTH_WELL_KNOWN_PATH || path === OAUTH_MCP_WELL_KNOWN_PATH || path === OAUTH_WELL_KNOWN_MCP_PATH) &&
+      req.method === "GET"
+    ) {
       try {
         const proxyRes = await fetch(`${STACKBY_AUTH_SERVER}/.well-known/oauth-authorization-server`);
         const data = await proxyRes.text();
@@ -202,14 +236,14 @@ async function main(): Promise<void> {
         res.end(data);
       } catch {
         // Fallback inline metadata when Stackby is unreachable
-        const host = req.headers.host || "mcp.stackby.com";
-        const proto = host.includes("localhost") ? "http" : "https";
+        const { host, proto } = getRequestOrigin(req);
         const baseUrl = `${proto}://${host}`;
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({
           issuer: STACKBY_AUTH_SERVER,
           authorization_endpoint: `${baseUrl}/oauth/authorize`,
           token_endpoint: `${baseUrl}/oauth/token`,
+          registration_endpoint: `${STACKBY_AUTH_SERVER}/oauth/register`,
           jwks_uri: `${STACKBY_AUTH_SERVER}/.well-known/jwks.json`,
           response_types_supported: ["code"],
           grant_types_supported: ["authorization_code", "refresh_token"],
