@@ -47,11 +47,39 @@ export function getApiBaseUrl(): string {
   return getEffectiveBaseUrl();
 }
 
+function isJwtToken(token: string): boolean {
+  const parts = token.split(".");
+  return parts.length === 3 && parts.every((part) => part.length > 0);
+}
+
+function formatApiErrorMessage(body: unknown, statusText: string): string {
+  if (body && typeof body === "object") {
+    const obj = body as { error?: unknown; message?: unknown };
+    const errorText = typeof obj.error === "string" && obj.error.trim() ? obj.error.trim() : undefined;
+    const messageText = typeof obj.message === "string" && obj.message.trim() ? obj.message.trim() : undefined;
+    if (errorText && messageText && errorText !== messageText) {
+      return `${errorText} (${messageText})`;
+    }
+    if (errorText) return errorText;
+    if (messageText) return messageText;
+  }
+  return statusText;
+}
+
 function authHeaders(): HeadersInit {
   const bearerToken = getEffectiveBearerToken();
   if (bearerToken) {
+    // OAuth access tokens are JWTs (send Bearer only). If a user pasted an API key / PAT
+    // into a client's Bearer token field, also forward x-api-key so Stackby recognizes it.
+    if (isJwtToken(bearerToken)) {
+      return {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${bearerToken}`,
+      };
+    }
     return {
       "Content-Type": "application/json",
+      "x-api-key": bearerToken,
       Authorization: `Bearer ${bearerToken}`,
     };
   }
@@ -87,7 +115,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<{ da
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const msg = body?.error ?? body?.message ?? res.statusText;
+    const msg = formatApiErrorMessage(body, res.statusText);
     console.error("[Stackby MCP API] Request failed", {
       method: options.method ?? "GET",
       url,
@@ -520,7 +548,7 @@ export async function createStack(
   });
   const full = normalizeCreateStackResponse(await res.json().catch(() => ({})));
   if (!res.ok) {
-    const msg = full?.error ?? full?.message ?? res.statusText;
+    const msg = formatApiErrorMessage(full, res.statusText);
     console.error("[Stackby MCP API] Request failed", {
       method: "POST",
       url,
