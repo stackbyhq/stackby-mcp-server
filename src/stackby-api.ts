@@ -70,7 +70,8 @@ function authHeaders(): HeadersInit {
   const bearerToken = getEffectiveBearerToken();
   if (bearerToken) {
     // OAuth access tokens are JWTs (send Bearer only). If a user pasted an API key / PAT
-    // into a client's Bearer token field, also forward x-api-key so Stackby recognizes it.
+    // into a client's Bearer token field, send ONLY x-api-key — sending Authorization: Bearer
+    // with a non-JWT causes Stackby's OAuth middleware to reject the request with 401.
     if (isJwtToken(bearerToken)) {
       return {
         "Content-Type": "application/json",
@@ -80,7 +81,6 @@ function authHeaders(): HeadersInit {
     return {
       "Content-Type": "application/json",
       "x-api-key": bearerToken,
-      Authorization: `Bearer ${bearerToken}`,
     };
   }
 
@@ -91,7 +91,6 @@ function authHeaders(): HeadersInit {
   return {
     "Content-Type": "application/json",
     "x-api-key": key,
-    Authorization: `Bearer ${key}`,
   };
 }
 
