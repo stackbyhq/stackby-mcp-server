@@ -36,8 +36,10 @@ function normalizePath(raw: string): string {
 }
 
 function getApiKeyFromRequest(req: http.IncomingMessage): string | undefined {
-  const header = req.headers["x-stackby-api-key"];
-  if (typeof header === "string" && header.trim()) return header.trim();
+  for (const name of ["x-stackby-api-key", "x-api-key", "api-key"] as const) {
+    const header = req.headers[name];
+    if (typeof header === "string" && header.trim()) return header.trim();
+  }
   return undefined;
 }
 
@@ -66,7 +68,7 @@ function applyCorsHeaders(res: http.ServerResponse): void {
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
   res.setHeader(
     "Access-Control-Allow-Headers",
-    "Content-Type, Authorization, X-Stackby-API-Key, X-Stackby-API-URL, Mcp-Session-Id, MCP-Protocol-Version"
+    "Content-Type, Authorization, X-Stackby-API-Key, x-api-key, api-key, X-Stackby-API-URL, Mcp-Session-Id, MCP-Protocol-Version"
   );
   res.setHeader("Access-Control-Expose-Headers", "WWW-Authenticate, Mcp-Session-Id");
 }
